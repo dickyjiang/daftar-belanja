@@ -32,7 +32,15 @@ const showStats = ref(false)
 const usage = ref<{ input: number; output: number; costUsd: number; costIdr: number } | null>(null)
 const totalUsd = ref(0)
 const totalFoto = ref(0)
+// Riwayat daftar: disimpan di HP ini saja (localStorage), tanpa foto.
+type Riwayat = { id: number; at: number; items: Item[] }
+const RIWAYAT_KEY = 'riwayat_daftar'
+const RIWAYAT_MAKS = 20
+const riwayat = ref<Riwayat[]>([])
+const riwayatId = ref<number | null>(null)
+const fromRiwayat = ref(false)
 onMounted(() => {
+  try { riwayat.value = JSON.parse(localStorage.getItem(RIWAYAT_KEY) || '[]') } catch { riwayat.value = [] }
   try { totalUsd.value = Number(localStorage.getItem('biaya_usd') || 0); totalFoto.value = Number(localStorage.getItem('biaya_foto') || 0) } catch {}
 })
 let payload: { image: string; mediaType: string } | null = null
@@ -73,6 +81,48 @@ async function onFile(e: Event) {
   }
 }
 
+function tulisRiwayat() {
+  try { localStorage.setItem(RIWAYAT_KEY, JSON.stringify(riwayat.value)) } catch { /* penuh / diblokir: abaikan */ }
+}
+function simpanRiwayat() {
+  if (riwayatId.value == null) return
+  const isi = items.value
+    .filter(i => i.name.trim())
+    .map(({ saran, openSaran, ...rest }) => JSON.parse(JSON.stringify(rest)) as Item)
+  const lain = riwayat.value.filter(r => r.id !== riwayatId.value)
+  const lama = riwayat.value.find(r => r.id === riwayatId.value)
+  riwayat.value = isi.length
+    ? [{ id: riwayatId.value, at: lama?.at ?? Date.now(), items: isi }, ...lain].slice(0, RIWAYAT_MAKS)
+    : lain
+  tulisRiwayat()
+}
+let simpanTimer: ReturnType<typeof setTimeout> | undefined
+watch(items, () => {
+  if (step.value !== 'hasil') return
+  clearTimeout(simpanTimer)
+  simpanTimer = setTimeout(simpanRiwayat, 400)
+}, { deep: true })
+
+function bukaRiwayat(r: Riwayat) {
+  items.value = r.items.map(i => ({ ...JSON.parse(JSON.stringify(i)), id: nextId++ }))
+  original.value = JSON.parse(JSON.stringify(items.value))
+  preview.value = ''; payload = null; error.value = ''; usage.value = null; showStats.value = false
+  fromRiwayat.value = true
+  riwayatId.value = r.id
+  step.value = 'hasil'
+  muatSaran(items.value.filter(i => !i.chosen))
+}
+function hapusRiwayat(id: number) {
+  riwayat.value = riwayat.value.filter(r => r.id !== id)
+  tulisRiwayat()
+}
+const tglRiwayat = (t: number) =>
+  new Date(t).toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+const ringkasRiwayat = (r: Riwayat) => {
+  const n = r.items.filter(i => !i.struck_out).map(i => i.name.trim())
+  return n.slice(0, 3).join(', ') + (n.length > 3 ? ` +${n.length - 3}` : '')
+}
+
 async function baca(retry = false) {
   if (!payload) return
   step.value = 'baca'
@@ -93,8 +143,11 @@ async function baca(retry = false) {
     items.value = res.items.map(i => ({ ...i, id: nextId++ }))
     original.value = JSON.parse(JSON.stringify(items.value))
     muatSaran(items.value)
+    fromRiwayat.value = false
+    riwayatId.value = Date.now()
     step.value = 'hasil'
     if (!items.value.length) error.value = 'Tidak ada tulisan daftar yang terbaca di foto ini.'
+    simpanRiwayat()
   } catch (e: any) {
     if (e?.statusCode === 401 && !retry) {
       const k = window.prompt('Masukkan kode akses:')
@@ -166,6 +219,7 @@ async function salin() {
   setTimeout(() => (disalin.value = false), 1800)
 }
 function ulang() {
+  simpanRiwayat(); riwayatId.value = null; fromRiwayat.value = false
   step.value = 'ambil'; items.value = []; original.value = []; preview.value = ''; payload = null; error.value = ''; showStats.value = false
 }
 </script>
@@ -174,7 +228,7 @@ function ulang() {
   <main class="app">
     <header class="top">
       <span class="logo">Daftar Belanja</span>
-      <button v-if="step === 'hasil'" class="link" @click="ulang">Foto baru</button>
+      <button v-if="step === 'hasil'" class="link" @click="ulang">{{ fromRiwayat ? 'Kembali' : 'Foto baru' }}</button>
     </header>
 
     <!-- 1. Ambil foto -->
@@ -193,6 +247,18 @@ function ulang() {
 
       <p v-if="error" class="err">{{ error }}</p>
       <p class="tip">Tips: taruh kertas rata, cahaya cukup, satu daftar per foto.</p>
+
+      <div v-if="riwayat.length" class="riwayat">
+        <div class="lbl">Daftar sebelumnya</div>
+        <div v-for="r in riwayat" :key="r.id" class="r-row">
+          <button class="r-open" @click="bukaRiwayat(r)">
+            <span class="r-top"><b>{{ r.items.filter(i => !i.struck_out).length }} barang</b><span class="muted"> · {{ tglRiwayat(r.at) }}</span></span>
+            <span class="r-sub">{{ ringkasRiwayat(r) }}</span>
+          </button>
+          <button class="r-del" aria-label="Hapus dari riwayat" @click="hapusRiwayat(r.id)">×</button>
+        </div>
+        <p class="muted r-note">Tersimpan di HP ini saja, tanpa foto.</p>
+      </div>
     </section>
 
     <!-- 2. Membaca -->
@@ -207,7 +273,8 @@ function ulang() {
 
       <div class="summary">
         <strong>{{ aktif.length }} barang terbaca</strong>
-        <span class="muted"> dalam {{ seconds }} detik</span>
+        <span v-if="!fromRiwayat" class="muted"> dalam {{ seconds }} detik</span>
+        <span v-else class="muted"> · dari riwayat</span>
         <p v-if="perluCek" class="warn">{{ perluCek }} baris perlu kamu cek.</p>
       </div>
 
@@ -268,7 +335,7 @@ function ulang() {
         <button class="shot primary" @click="salin">{{ disalin ? 'Tersalin ✓' : 'Salin daftar' }}</button>
       </div>
 
-      <button class="link stat-toggle" @click="showStats = !showStats">Catatan tes {{ showStats ? '▲' : '▼' }}</button>
+      <button v-if="!fromRiwayat" class="link stat-toggle" @click="showStats = !showStats">Catatan tes {{ showStats ? '▲' : '▼' }}</button>
       <div v-if="showStats" class="stats">
         <div><b>{{ stats.pct }}%</b><span>baris dipakai tanpa diubah</span></div>
         <div><b>{{ stats.total }}</b><span>baris dibaca</span></div>
@@ -286,7 +353,7 @@ function ulang() {
         <div><b>${{ totalFoto ? (totalUsd / totalFoto).toFixed(4) : '0' }}</b><span>rata-rata per foto</span></div>
       </div>
 
-      <details class="photo">
+      <details v-if="preview" class="photo">
         <summary>Lihat foto asli</summary>
         <img :src="preview" alt="Foto daftar" />
       </details>
@@ -342,6 +409,14 @@ h1 { font-size: 26px; line-height:1.2; margin: 28px 0 10px; color:var(--green); 
 .s-head { display:flex; justify-content:space-between; align-items:center; }
 .lbl { font-size:11px; letter-spacing:.4px; text-transform:uppercase; color:var(--muted); font-weight:700; }
 .s-card { display:flex; justify-content:space-between; align-items:center; gap:10px; background:#f4f8f5; border:1px solid #d5e4da; border-radius:10px; padding:8px 10px; margin-top:6px; }
+.riwayat { margin-top:28px; }
+.riwayat .lbl { font-size:12px; font-weight:700; letter-spacing:.6px; text-transform:uppercase; color:var(--muted); margin-bottom:6px; }
+.r-row { display:flex; align-items:stretch; gap:6px; margin-top:6px; }
+.r-open { flex:1; min-width:0; text-align:left; background:#fff; border:1px solid var(--line); border-radius:10px; padding:10px 12px; cursor:pointer; display:flex; flex-direction:column; gap:2px; font:inherit; color:inherit; }
+.r-top { font-size:14px; }
+.r-sub { font-size:13px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.r-del { flex:none; width:40px; background:none; border:1px solid var(--line); border-radius:10px; font-size:20px; color:var(--muted); cursor:pointer; }
+.r-note { margin:8px 0 0; font-size:12px; }
 .s-text { flex:1; min-width:0; }
 .thumb { position:relative; flex:none; width:48px; height:48px; border-radius:8px; background:#e8efe9; border:1px solid #d5e4da; display:grid; place-items:center; overflow:hidden; color:var(--green); font-weight:700; font-size:18px; }
 .thumb img { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; background:#fff; }
