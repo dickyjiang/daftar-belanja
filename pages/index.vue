@@ -10,7 +10,11 @@ type Item = {
   unclear: boolean
   struck_out: boolean
   manual?: boolean
+  saran?: Product[]
+  chosen?: Product | null
+  openSaran?: boolean
 }
+type Product = { id: string; brand: string; name: string; size: string; category: string }
 
 const CAT: Record<string, string> = {
   sayur_buah: 'Sayur & buah', daging_ikan: 'Daging & ikan', telur_susu: 'Telur & susu',
@@ -88,6 +92,7 @@ async function baca(retry = false) {
     }
     items.value = res.items.map(i => ({ ...i, id: nextId++ }))
     original.value = JSON.parse(JSON.stringify(items.value))
+    muatSaran(items.value)
     step.value = 'hasil'
     if (!items.value.length) error.value = 'Tidak ada tulisan daftar yang terbaca di foto ini.'
   } catch (e: any) {
@@ -100,6 +105,22 @@ async function baca(retry = false) {
     error.value = e?.data?.statusMessage || 'Gagal membaca foto. Coba lagi.'
   }
 }
+
+async function muatSaran(list: Item[]) {
+  const names = [...new Set(list.map(i => i.name.trim()).filter(Boolean))]
+  if (!names.length) return
+  try {
+    const r = await $fetch<{ suggestions: Record<string, Product[]> }>('/api/suggest', { method: 'POST', body: { names } })
+    for (const i of list) i.saran = r.suggestions[i.name.trim()] || []
+  } catch { /* saran bersifat tambahan; abaikan bila gagal */ }
+}
+const labelProduk = (p: Product) => [p.brand, p.name, p.size].filter(Boolean).join(' ')
+const cariUrl = (p: Product, toko: 'shopee' | 'tokopedia') => {
+  const q = encodeURIComponent(labelProduk(p))
+  return toko === 'shopee' ? `https://shopee.co.id/search?keyword=${q}` : `https://www.tokopedia.com/search?q=${q}`
+}
+function pakai(i: Item, p: Product) { i.chosen = p; i.openSaran = false }
+function ganti(i: Item) { i.chosen = null; i.openSaran = true }
 
 function tambah() {
   items.value.push({
@@ -135,7 +156,7 @@ const stats = computed(() => {
 function teks() {
   return aktif.value
     .filter(i => i.name.trim())
-    .map(i => `- ${i.name.trim()}${i.quantity != null ? ` ${i.quantity}${i.unit ? ' ' + i.unit : ''}` : ''}`)
+    .map(i => `- ${i.chosen ? labelProduk(i.chosen) : i.name.trim()}${i.quantity != null ? ` ${i.quantity}${i.unit ? ' ' + i.unit : ''}` : ''}`)
     .join('\n')
 }
 const disalin = ref(false)
@@ -193,7 +214,7 @@ function ulang() {
       <ul class="list">
         <li v-for="i in aktif" :key="i.id" :class="{ flag: i.unclear || i.confidence === 'rendah', mid: !i.unclear && i.confidence === 'sedang' }">
           <div class="row">
-            <input data-name class="name" v-model="i.name" :placeholder="i.unclear ? 'Tidak terbaca, ketik di sini' : 'Nama barang'" />
+            <input data-name class="name" v-model="i.name" @change="i.chosen = null; muatSaran([i])" :placeholder="i.unclear ? 'Tidak terbaca, ketik di sini' : 'Nama barang'" />
             <input class="qty" v-model.number="i.quantity" inputmode="decimal" placeholder="Jml" />
             <input class="unit" v-model="i.unit" placeholder="Satuan" />
             <button class="x" aria-label="Hapus" @click="hapus(i.id)">×</button>
@@ -204,6 +225,31 @@ function ulang() {
             <span v-if="i.unclear" class="tag red">Tidak terbaca</span>
             <span v-else-if="i.confidence === 'rendah'" class="tag red">Kurang yakin</span>
             <span v-else-if="i.confidence === 'sedang'" class="tag amber">Cek lagi</span>
+          </div>
+
+          <div v-if="i.chosen" class="chosen">
+            <span class="ok">✓</span>
+            <span class="pname">{{ labelProduk(i.chosen) }}</span>
+            <a :href="cariUrl(i.chosen, 'shopee')" target="_blank" rel="noopener">Shopee</a>
+            <a :href="cariUrl(i.chosen, 'tokopedia')" target="_blank" rel="noopener">Tokopedia</a>
+            <button class="link" @click="ganti(i)">Ganti</button>
+          </div>
+          <div v-else-if="i.saran?.length" class="saran">
+            <div class="s-head">
+              <span class="lbl">Saran produk</span>
+              <button v-if="i.saran.length > 1" class="link" @click="i.openSaran = !i.openSaran">{{ i.openSaran ? 'Tutup' : `Lihat ${i.saran.length - 1} lainnya` }}</button>
+            </div>
+            <div v-for="(p, n) in (i.openSaran ? i.saran : i.saran.slice(0, 1))" :key="p.id" class="s-card">
+              <div class="thumb" aria-hidden="true">
+                <img v-if="p.image" :src="p.image" :alt="''" loading="lazy" @error="($event.target as HTMLImageElement).style.display = 'none'" />
+                <span>{{ (p.brand || p.name).charAt(0) }}</span>
+              </div>
+              <div class="s-text">
+                <div class="pname">{{ labelProduk(p) }}</div>
+                <div class="psub">{{ n === 0 && !i.openSaran ? 'Paling cocok dengan tulisanmu' : 'Alternatif' }}</div>
+              </div>
+              <button class="use" @click="pakai(i, p)">Pakai</button>
+            </div>
           </div>
         </li>
       </ul>
@@ -292,6 +338,19 @@ h1 { font-size: 26px; line-height:1.2; margin: 28px 0 10px; color:var(--green); 
 .tag { padding:2px 8px; border-radius:99px; font-weight:600; }
 .tag.red { background:#f7e4df; color:var(--red); }
 .tag.amber { background:#f8ecd3; color:var(--amber); }
+.saran, .chosen { margin-top:8px; padding-top:8px; border-top:1px dashed var(--line); }
+.s-head { display:flex; justify-content:space-between; align-items:center; }
+.lbl { font-size:11px; letter-spacing:.4px; text-transform:uppercase; color:var(--muted); font-weight:700; }
+.s-card { display:flex; justify-content:space-between; align-items:center; gap:10px; background:#f4f8f5; border:1px solid #d5e4da; border-radius:10px; padding:8px 10px; margin-top:6px; }
+.s-text { flex:1; min-width:0; }
+.thumb { position:relative; flex:none; width:48px; height:48px; border-radius:8px; background:#e8efe9; border:1px solid #d5e4da; display:grid; place-items:center; overflow:hidden; color:var(--green); font-weight:700; font-size:18px; }
+.thumb img { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; background:#fff; }
+.pname { font-weight:600; font-size:14px; }
+.psub { font-size:12px; color:var(--muted); }
+.use { background:var(--green); color:#fff; border:0; border-radius:99px; padding:7px 14px; font-weight:600; cursor:pointer; }
+.chosen { display:flex; flex-wrap:wrap; gap:10px; align-items:center; font-size:13px; }
+.chosen .ok { color:var(--green); font-weight:700; }
+.chosen a { color:var(--green); }
 .add { width:100%; border:1.5px dashed var(--line); background:transparent; border-radius:12px; padding:12px; color:var(--green); font-weight:600; margin:4px 0 14px; cursor:pointer; }
 .struck { margin-bottom:14px; }
 .struckrow { display:flex; justify-content:space-between; color:var(--muted); font-size:14px; }
