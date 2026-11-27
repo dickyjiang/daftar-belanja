@@ -1,10 +1,11 @@
 export default defineNuxtConfig({
   compatibilityDate: '2025-01-01',
   devtools: { enabled: false },
-  // Untuk Cloudflare Pages: NITRO_PRESET=cloudflare-pages npm run build
+  nitro: { preset: 'cloudflare-pages' },
   runtimeConfig: {
     anthropicApiKey: '', // isi lewat env NUXT_ANTHROPIC_API_KEY
-    anthropicModel: 'claude-sonnet-5-5'
+    anthropicModel: 'claude-sonnet-5-5',
+    accessCode: '' // isi lewat env NUXT_ACCESS_CODE; kosong = tanpa kode
   },
   app: {
     head: {

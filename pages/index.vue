@@ -63,19 +63,28 @@ async function onFile(e: Event) {
   }
 }
 
-async function baca() {
+async function baca(retry = false) {
   if (!payload) return
   step.value = 'baca'
   error.value = ''
   const t0 = performance.now()
   try {
-    const res = await $fetch<{ items: Omit<Item, 'id'>[] }>('/api/parse-list', { method: 'POST', body: payload })
+    let code = ''
+    try { code = localStorage.getItem('kode_akses') || '' } catch {}
+    const res = await $fetch<{ items: Omit<Item, 'id'>[] }>('/api/parse-list', {
+      method: 'POST', body: payload, headers: { 'x-access-code': code }
+    })
     seconds.value = Math.round((performance.now() - t0) / 100) / 10
     items.value = res.items.map(i => ({ ...i, id: nextId++ }))
     original.value = JSON.parse(JSON.stringify(items.value))
     step.value = 'hasil'
     if (!items.value.length) error.value = 'Tidak ada tulisan daftar yang terbaca di foto ini.'
   } catch (e: any) {
+    if (e?.statusCode === 401 && !retry) {
+      const k = window.prompt('Masukkan kode akses:')
+      if (k) { try { localStorage.setItem('kode_akses', k.trim()) } catch {} ; return baca(true) }
+    }
+    if (e?.statusCode === 401) { try { localStorage.removeItem('kode_akses') } catch {} }
     step.value = 'ambil'
     error.value = e?.data?.statusMessage || 'Gagal membaca foto. Coba lagi.'
   }
