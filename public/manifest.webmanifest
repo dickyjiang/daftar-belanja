@@ -1,0 +1,9 @@
+{
+  "name": "Daftar Belanja",
+  "short_name": "Belanja",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#faf6ee",
+  "theme_color": "#1f3a2b",
+  "icons": []
+}

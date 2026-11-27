@@ -1,0 +1,20 @@
+export default defineNuxtConfig({
+  compatibilityDate: '2025-01-01',
+  devtools: { enabled: false },
+  // Untuk Cloudflare Pages: NITRO_PRESET=cloudflare-pages npm run build
+  runtimeConfig: {
+    anthropicApiKey: '', // isi lewat env NUXT_ANTHROPIC_API_KEY
+    anthropicModel: 'claude-sonnet-5-5'
+  },
+  app: {
+    head: {
+      title: 'Daftar Belanja',
+      htmlAttrs: { lang: 'id' },
+      meta: [
+        { name: 'viewport', content: 'width=device-width, initial-scale=1, viewport-fit=cover' },
+        { name: 'theme-color', content: '#1f3a2b' }
+      ],
+      link: [{ rel: 'manifest', href: '/manifest.webmanifest' }]
+    }
+  }
+})

@@ -1,0 +1,279 @@
+<script setup lang="ts">
+type Item = {
+  id: number
+  raw_text: string
+  name: string
+  quantity: number | null
+  unit: string | null
+  category: string
+  confidence: 'tinggi' | 'sedang' | 'rendah'
+  unclear: boolean
+  struck_out: boolean
+  manual?: boolean
+}
+
+const CAT: Record<string, string> = {
+  sayur_buah: 'Sayur & buah', daging_ikan: 'Daging & ikan', telur_susu: 'Telur & susu',
+  sembako: 'Sembako', bumbu_dapur: 'Bumbu dapur', minuman: 'Minuman', snack: 'Camilan',
+  beku_olahan: 'Beku & olahan', rumah_tangga: 'Rumah tangga', perawatan: 'Perawatan', lainnya: 'Lainnya'
+}
+
+const step = ref<'ambil' | 'baca' | 'hasil'>('ambil')
+const preview = ref<string>('')
+const error = ref('')
+const items = ref<Item[]>([])
+const original = ref<Item[]>([])
+const seconds = ref(0)
+const showStats = ref(false)
+let payload: { image: string; mediaType: string } | null = null
+let nextId = 1
+
+// Perkecil foto di browser: lebih cepat & hemat biaya
+function shrink(file: File, max = 1600): Promise<{ dataUrl: string }> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file)
+    const img = new Image()
+    img.onload = () => {
+      const scale = Math.min(1, max / Math.max(img.width, img.height))
+      const c = document.createElement('canvas')
+      c.width = Math.round(img.width * scale)
+      c.height = Math.round(img.height * scale)
+      c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height)
+      URL.revokeObjectURL(url)
+      resolve({ dataUrl: c.toDataURL('image/jpeg', 0.85) })
+    }
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('x')) }
+    img.src = url
+  })
+}
+
+async function onFile(e: Event) {
+  const f = (e.target as HTMLInputElement).files?.[0]
+  if (!f) return
+  error.value = ''
+  try {
+    const { dataUrl } = await shrink(f)
+    preview.value = dataUrl
+    payload = { image: dataUrl.split(',')[1], mediaType: 'image/jpeg' }
+    await baca()
+  } catch {
+    error.value = 'Foto tidak bisa dibuka. Coba foto lain.'
+  } finally {
+    ;(e.target as HTMLInputElement).value = ''
+  }
+}
+
+async function baca() {
+  if (!payload) return
+  step.value = 'baca'
+  error.value = ''
+  const t0 = performance.now()
+  try {
+    const res = await $fetch<{ items: Omit<Item, 'id'>[] }>('/api/parse-list', { method: 'POST', body: payload })
+    seconds.value = Math.round((performance.now() - t0) / 100) / 10
+    items.value = res.items.map(i => ({ ...i, id: nextId++ }))
+    original.value = JSON.parse(JSON.stringify(items.value))
+    step.value = 'hasil'
+    if (!items.value.length) error.value = 'Tidak ada tulisan daftar yang terbaca di foto ini.'
+  } catch (e: any) {
+    step.value = 'ambil'
+    error.value = e?.data?.statusMessage || 'Gagal membaca foto. Coba lagi.'
+  }
+}
+
+function tambah() {
+  items.value.push({
+    id: nextId++, raw_text: '', name: '', quantity: null, unit: null, category: 'lainnya',
+    confidence: 'tinggi', unclear: false, struck_out: false, manual: true
+  })
+  nextTick(() => {
+    const els = document.querySelectorAll<HTMLInputElement>('input[data-name]')
+    els[els.length - 1]?.focus()
+  })
+}
+const hapus = (id: number) => { items.value = items.value.filter(i => i.id !== id) }
+const aktif = computed(() => items.value.filter(i => !i.struck_out))
+const dicoret = computed(() => items.value.filter(i => i.struck_out))
+const perluCek = computed(() => aktif.value.filter(i => i.unclear || i.confidence === 'rendah').length)
+
+// Catatan tes: seberapa banyak hasil bacaan yang harus dibetulkan pengguna
+const stats = computed(() => {
+  const o = original.value
+  const cur = new Map(items.value.map(i => [i.id, i]))
+  let sama = 0, diedit = 0, dihapus = 0
+  for (const a of o) {
+    const b = cur.get(a.id)
+    if (!b) { dihapus++; continue }
+    const same = a.name.trim() === b.name.trim() && a.quantity === b.quantity && (a.unit || '') === (b.unit || '') && a.struck_out === b.struck_out
+    same ? sama++ : diedit++
+  }
+  const ditambah = items.value.filter(i => i.manual).length
+  const pct = o.length ? Math.round((sama / o.length) * 100) : 0
+  return { total: o.length, sama, diedit, dihapus, ditambah, pct }
+})
+
+function teks() {
+  return aktif.value
+    .filter(i => i.name.trim())
+    .map(i => `- ${i.name.trim()}${i.quantity != null ? ` ${i.quantity}${i.unit ? ' ' + i.unit : ''}` : ''}`)
+    .join('\n')
+}
+const disalin = ref(false)
+async function salin() {
+  await navigator.clipboard.writeText(teks())
+  disalin.value = true
+  setTimeout(() => (disalin.value = false), 1800)
+}
+function ulang() {
+  step.value = 'ambil'; items.value = []; original.value = []; preview.value = ''; payload = null; error.value = ''; showStats.value = false
+}
+</script>
+
+<template>
+  <main class="app">
+    <header class="top">
+      <span class="logo">Daftar Belanja</span>
+      <button v-if="step === 'hasil'" class="link" @click="ulang">Foto baru</button>
+    </header>
+
+    <!-- 1. Ambil foto -->
+    <section v-if="step === 'ambil'" class="start">
+      <h1>Foto daftar belanjamu,<br />biar kami yang mengetik.</h1>
+      <p class="sub">Tulisan tangan, campur Indonesia dan Inggris, singkatan pun boleh.</p>
+
+      <label class="shot primary">
+        <input type="file" accept="image/*" capture="environment" @change="onFile" />
+        Ambil foto daftar
+      </label>
+      <label class="shot ghost">
+        <input type="file" accept="image/*" @change="onFile" />
+        Pilih dari galeri
+      </label>
+
+      <p v-if="error" class="err">{{ error }}</p>
+      <p class="tip">Tips: taruh kertas rata, cahaya cukup, satu daftar per foto.</p>
+    </section>
+
+    <!-- 2. Membaca -->
+    <section v-else-if="step === 'baca'" class="reading">
+      <div class="paper"><img :src="preview" alt="Foto daftar" /><div class="scan" /></div>
+      <p class="sub">Membaca tulisanmu…</p>
+    </section>
+
+    <!-- 3. Hasil -->
+    <section v-else class="result">
+      <p v-if="error" class="err">{{ error }}</p>
+
+      <div class="summary">
+        <strong>{{ aktif.length }} barang terbaca</strong>
+        <span class="muted"> dalam {{ seconds }} detik</span>
+        <p v-if="perluCek" class="warn">{{ perluCek }} baris perlu kamu cek.</p>
+      </div>
+
+      <ul class="list">
+        <li v-for="i in aktif" :key="i.id" :class="{ flag: i.unclear || i.confidence === 'rendah', mid: !i.unclear && i.confidence === 'sedang' }">
+          <div class="row">
+            <input data-name class="name" v-model="i.name" :placeholder="i.unclear ? 'Tidak terbaca, ketik di sini' : 'Nama barang'" />
+            <input class="qty" v-model.number="i.quantity" inputmode="decimal" placeholder="Jml" />
+            <input class="unit" v-model="i.unit" placeholder="Satuan" />
+            <button class="x" aria-label="Hapus" @click="hapus(i.id)">×</button>
+          </div>
+          <div class="meta">
+            <span class="cat">{{ CAT[i.category] }}</span>
+            <span v-if="i.raw_text && !i.manual" class="raw">tertulis: “{{ i.raw_text }}”</span>
+            <span v-if="i.unclear" class="tag red">Tidak terbaca</span>
+            <span v-else-if="i.confidence === 'rendah'" class="tag red">Kurang yakin</span>
+            <span v-else-if="i.confidence === 'sedang'" class="tag amber">Cek lagi</span>
+          </div>
+        </li>
+      </ul>
+
+      <button class="add" @click="tambah">+ Tambah barang</button>
+
+      <div v-if="dicoret.length" class="struck">
+        <p class="muted">Dicoret di kertas</p>
+        <div v-for="i in dicoret" :key="i.id" class="struckrow">
+          <s>{{ i.name || i.raw_text }}</s>
+          <button class="link" @click="i.struck_out = false">Pakai lagi</button>
+        </div>
+      </div>
+
+      <div class="actions">
+        <button class="shot primary" @click="salin">{{ disalin ? 'Tersalin ✓' : 'Salin daftar' }}</button>
+      </div>
+
+      <button class="link stat-toggle" @click="showStats = !showStats">Catatan tes {{ showStats ? '▲' : '▼' }}</button>
+      <div v-if="showStats" class="stats">
+        <div><b>{{ stats.pct }}%</b><span>baris dipakai tanpa diubah</span></div>
+        <div><b>{{ stats.total }}</b><span>baris dibaca</span></div>
+        <div><b>{{ stats.diedit }}</b><span>diedit</span></div>
+        <div><b>{{ stats.dihapus }}</b><span>dihapus</span></div>
+        <div><b>{{ stats.ditambah }}</b><span>ditambah manual</span></div>
+        <div><b>{{ seconds }}s</b><span>waktu baca</span></div>
+      </div>
+
+      <details class="photo">
+        <summary>Lihat foto asli</summary>
+        <img :src="preview" alt="Foto daftar" />
+      </details>
+    </section>
+  </main>
+</template>
+
+<style>
+:root { --bg:#faf6ee; --ink:#1d2a22; --green:#1f3a2b; --line:#e3dccb; --muted:#7a7566; --red:#b3402f; --amber:#a9731a; }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--ink); font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; -webkit-text-size-adjust:100%; }
+.app { max-width: 480px; margin: 0 auto; padding: 0 18px 48px; min-height: 100dvh; }
+.top { display:flex; justify-content:space-between; align-items:center; padding: max(14px, env(safe-area-inset-top)) 0 10px; }
+.logo { font-weight:700; letter-spacing:.2px; color:var(--green); }
+h1 { font-size: 26px; line-height:1.2; margin: 28px 0 10px; color:var(--green); }
+.sub { color:var(--muted); margin:0 0 24px; }
+.muted { color:var(--muted); font-size:14px; }
+.tip { color:var(--muted); font-size:13px; margin-top:22px; }
+.err { color:var(--red); background:#f7e4df; padding:10px 12px; border-radius:10px; font-size:14px; }
+.link { background:none; border:0; color:var(--green); font-size:14px; text-decoration:underline; padding:6px 0; cursor:pointer; }
+
+.shot { display:block; text-align:center; padding:16px; border-radius:14px; font-weight:600; font-size:16px; margin-bottom:10px; cursor:pointer; border:0; width:100%; }
+.shot input { display:none; }
+.shot.primary { background:var(--green); color:#fff; }
+.shot.ghost { background:transparent; border:1.5px solid var(--green); color:var(--green); }
+
+.paper { position:relative; border-radius:14px; overflow:hidden; border:1px solid var(--line); margin-top:10px; }
+.paper img { display:block; width:100%; max-height:55dvh; object-fit:cover; filter:saturate(.9); }
+.scan { position:absolute; left:0; right:0; height:3px; background:var(--green); box-shadow:0 0 14px 4px rgba(31,58,43,.45); animation: sweep 1.8s ease-in-out infinite; }
+@keyframes sweep { 0%{top:0} 50%{top:calc(100% - 3px)} 100%{top:0} }
+.reading .sub { text-align:center; margin-top:18px; }
+
+.summary { margin: 8px 0 14px; }
+.warn { margin:6px 0 0; color:var(--amber); font-size:14px; font-weight:600; }
+.list { list-style:none; padding:0; margin:0; }
+.list li { background:#fff; border:1px solid var(--line); border-left:4px solid #8fb39c; border-radius:12px; padding:10px 10px 8px 12px; margin-bottom:8px; }
+.list li.mid { border-left-color:var(--amber); }
+.list li.flag { border-left-color:var(--red); background:#fffaf8; }
+.row { display:flex; gap:6px; align-items:center; }
+.row input { border:0; border-bottom:1px solid transparent; background:transparent; font-size:16px; padding:6px 2px; color:var(--ink); min-width:0; }
+.row input:focus { outline:none; border-bottom-color:var(--green); }
+.name { flex:1; font-weight:600; }
+.qty { width:44px; text-align:right; }
+.unit { width:62px; }
+.x { border:0; background:none; font-size:22px; color:var(--muted); width:28px; cursor:pointer; }
+.meta { display:flex; flex-wrap:wrap; gap:8px; align-items:center; font-size:12px; color:var(--muted); margin-top:2px; }
+.cat { background:#f1ece0; padding:2px 8px; border-radius:99px; }
+.raw { font-style:italic; }
+.tag { padding:2px 8px; border-radius:99px; font-weight:600; }
+.tag.red { background:#f7e4df; color:var(--red); }
+.tag.amber { background:#f8ecd3; color:var(--amber); }
+.add { width:100%; border:1.5px dashed var(--line); background:transparent; border-radius:12px; padding:12px; color:var(--green); font-weight:600; margin:4px 0 14px; cursor:pointer; }
+.struck { margin-bottom:14px; }
+.struckrow { display:flex; justify-content:space-between; color:var(--muted); font-size:14px; }
+.actions { position:sticky; bottom:0; padding:12px 0 6px; background:linear-gradient(transparent, var(--bg) 30%); }
+.stat-toggle { margin-top:6px; }
+.stats { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin:8px 0 14px; }
+.stats div { background:#fff; border:1px solid var(--line); border-radius:10px; padding:10px; display:flex; flex-direction:column; }
+.stats b { font-size:20px; color:var(--green); }
+.stats span { font-size:11px; color:var(--muted); }
+.photo { margin-top:10px; }
+.photo summary { color:var(--muted); font-size:14px; cursor:pointer; }
+.photo img { width:100%; border-radius:12px; margin-top:8px; }
+</style>
