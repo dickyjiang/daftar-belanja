@@ -120,7 +120,16 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 502, statusMessage: 'Model tidak mengembalikan hasil terstruktur. Coba lagi.' })
   }
   const items = Array.isArray(block?.input?.items) ? block.input.items : []
+  const inTok = Number(res?.usage?.input_tokens ?? 0)
+  const outTok = Number(res?.usage?.output_tokens ?? 0)
+  const costUsd = (inTok / 1e6) * Number(config.priceInPerMTok) + (outTok / 1e6) * Number(config.priceOutPerMTok)
   return {
+    usage: {
+      input: inTok,
+      output: outTok,
+      costUsd,
+      costIdr: costUsd * Number(config.usdToIdr)
+    },
     items: items.map((i: any) => ({
       raw_text: String(i.raw_text ?? ''),
       name: String(i.name ?? ''),

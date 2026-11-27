@@ -25,6 +25,12 @@ const items = ref<Item[]>([])
 const original = ref<Item[]>([])
 const seconds = ref(0)
 const showStats = ref(false)
+const usage = ref<{ input: number; output: number; costUsd: number; costIdr: number } | null>(null)
+const totalUsd = ref(0)
+const totalFoto = ref(0)
+onMounted(() => {
+  try { totalUsd.value = Number(localStorage.getItem('biaya_usd') || 0); totalFoto.value = Number(localStorage.getItem('biaya_foto') || 0) } catch {}
+})
 let payload: { image: string; mediaType: string } | null = null
 let nextId = 1
 
@@ -71,10 +77,15 @@ async function baca(retry = false) {
   try {
     let code = ''
     try { code = localStorage.getItem('kode_akses') || '' } catch {}
-    const res = await $fetch<{ items: Omit<Item, 'id'>[] }>('/api/parse-list', {
+    const res = await $fetch<{ items: Omit<Item, 'id'>[]; usage?: any }>('/api/parse-list', {
       method: 'POST', body: payload, headers: { 'x-access-code': code }
     })
     seconds.value = Math.round((performance.now() - t0) / 100) / 10
+    usage.value = res.usage || null
+    if (res.usage) {
+      totalUsd.value += res.usage.costUsd; totalFoto.value += 1
+      try { localStorage.setItem('biaya_usd', String(totalUsd.value)); localStorage.setItem('biaya_foto', String(totalFoto.value)) } catch {}
+    }
     items.value = res.items.map(i => ({ ...i, id: nextId++ }))
     original.value = JSON.parse(JSON.stringify(items.value))
     step.value = 'hasil'
@@ -219,6 +230,14 @@ function ulang() {
         <div><b>{{ stats.dihapus }}</b><span>dihapus</span></div>
         <div><b>{{ stats.ditambah }}</b><span>ditambah manual</span></div>
         <div><b>{{ seconds }}s</b><span>waktu baca</span></div>
+      </div>
+      <div v-if="usage" class="stats cost">
+        <div><b>{{ usage.input.toLocaleString('id-ID') }}</b><span>token masuk</span></div>
+        <div><b>{{ usage.output.toLocaleString('id-ID') }}</b><span>token keluar</span></div>
+        <div><b>${{ usage.costUsd.toFixed(4) }}</b><span>biaya foto ini</span></div>
+        <div><b>Rp{{ Math.round(usage.costIdr).toLocaleString('id-ID') }}</b><span>perkiraan rupiah</span></div>
+        <div><b>${{ totalUsd.toFixed(3) }}</b><span>total {{ totalFoto }} foto (HP ini)</span></div>
+        <div><b>${{ totalFoto ? (totalUsd / totalFoto).toFixed(4) : '0' }}</b><span>rata-rata per foto</span></div>
       </div>
 
       <details class="photo">

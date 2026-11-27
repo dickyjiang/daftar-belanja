@@ -5,6 +5,10 @@ export default defineNuxtConfig({
   runtimeConfig: {
     anthropicApiKey: '', // isi lewat env NUXT_ANTHROPIC_API_KEY
     anthropicModel: 'claude-sonnet-5-5',
+    // Harga per 1 juta token (USD). Cek platform.claude.com/docs/en/about-claude/pricing
+    priceInPerMTok: 2,
+    priceOutPerMTok: 10,
+    usdToIdr: 16500, // kurs perkiraan, ubah sesuai kurs hari ini
     accessCode: '' // isi lewat env NUXT_ACCESS_CODE; kosong = tanpa kode
   },
   app: {
